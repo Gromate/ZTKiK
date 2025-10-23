@@ -1,6 +1,8 @@
 import math
 import collections
 import itertools
+from collections import Counter
+import matplotlib.pyplot as plt
 
 ALPHABET_SIZE = 26
 A = [3, 5, 7, 11, 15, 17, 19, 21, 23, 25]
@@ -48,7 +50,7 @@ def decode(input: str, a: int, b: int):
     out = []
     for l in input:
         val = ord(l.lower()) - ord('a')
-        decoded = a * (val - b) % ALPHABET_SIZE
+        decoded = mod_inverse(a, ALPHABET_SIZE) * (val - b) % ALPHABET_SIZE
         out.append(chr(decoded + ord('a')))
 
     return "".join(out)
@@ -100,12 +102,11 @@ def brute_force(input: str, fn):
 
     return out
 
-# --- Helper Functions ---
 def gcd(a, b):
     """Computes the greatest common divisor of a and b."""
     return math.gcd(a, b)
 
-def modInverse(n: int, m: int) -> int | None:
+def mod_inverse(n: int, m: int) -> int | None:
     if gcd(n, m) != 1:
         return None
     try:
@@ -125,39 +126,30 @@ def is_plausible_english(text: str) -> bool:
     
     return score >= 2
 
-def decode_from_equations(ciphertext: str, c_char1: str, p_char1: str, c_char2: str, p_char2: str):
-    """
-    Rozwiązuje układ:
-      c1 = a*p1 + b  (mod 26)
-      c2 = a*p2 + b  (mod 26)
-    """
-    # konwersja liter -> indeksy 0..25
-    c1 = ord(c_char1.lower()) - ord('a')
-    c2 = ord(c_char2.lower()) - ord('a')
-    p1 = ord(p_char1.lower()) - ord('a')
-    p2 = ord(p_char2.lower()) - ord('a')
+def solve_equations(p1_char, c1_char, p2_char, c2_char):
+    m = 26
+    p1 = ord(p1_char) - ord('a')
+    c1 = ord(c1_char) - ord('a')
+    p2 = ord(p2_char) - ord('a')
+    c2 = ord(c2_char) - ord('a')
 
-    delta_p = (p2 - p1) % ALPHABET_SIZE
-    inv_delta_p = modInverse(delta_p, ALPHABET_SIZE)
-    if inv_delta_p is None:
-        # nieodwracalny delta -> brak rozwiązania
+    p_diff = (p1 - p2) % m
+    c_diff = (c1 - c2) % m
+
+    # Oblicz a = (c1 - c2) * (p1 - p2)^-1
+    p_diff_inv = mod_inverse(p_diff, m)
+    if p_diff_inv is None:
         return None
 
-    a: int = ( (c2 - c1) % ALPHABET_SIZE ) * inv_delta_p % ALPHABET_SIZE
-
-    # sprawdź że a jest dopuszczalne (należy do listy A)
-    if a not in A:
+    a = (c_diff * p_diff_inv) % m
+    if gcd(a, m) != 1:
         return None
+    b = (c1 - p1 * a) % m
 
-    b: int = (c1 - a * p1) % ALPHABET_SIZE
-
-
-    if a is not None and b is not None:
-        decoded = decode(ciphertext, a, b)
-    return (a, b, decoded)
+    return (a, b)
 
 
-def n_hypotheses(ciphertext: str, num_common_letters: int = 6):
+def frequency_decode(ciphertext: str, num_common_letters: int = 6):
     print(f"Decoding with N-Hypotheses Method (Top {num_common_letters} Letters)")
     
     ENGLISH_FREQUENCIES = "etaoinshrdlu"
@@ -168,6 +160,7 @@ def n_hypotheses(ciphertext: str, num_common_letters: int = 6):
         print("Ciphertext is too short for this attack.")
         return
 
+    # Top 'num_common_letters' chars in ciphertext and English
     top_cipher_chars = [item[0] for item in ciphertext_counts.most_common(num_common_letters)]
     top_english_chars = ENGLISH_FREQUENCIES[:num_common_letters]
     
@@ -179,50 +172,72 @@ def n_hypotheses(ciphertext: str, num_common_letters: int = 6):
     english_pairs = list(itertools.combinations(top_english_chars, 2))
 
     found_keys = set()
+    found_solutions = 0
     solutions = []
 
-    for c_pair in ciphertext_pairs:
-        for p_pair in english_pairs:
-            c1_char, c2_char = c_pair
-            p1_char, p2_char = p_pair
-            
-            # Test both mappings: (c1->p1, c2->p2) and (c1->p2, c2->p1)
-            for p_val1, p_val2 in [(c1_char, c2_char), (p2_char, p1_char)]:
-                result_from_equation = decode_from_equations(ciphertext, c1_char, p1_char, c2_char, p2_char)
-                a, b, decoded_text = result_from_equation if result_from_equation else (None, None, None)
-                key = (a, b)
-                
-                if key not in found_keys:
-                    found_keys.add(key)
-                    decrypted_text = decode(ciphertext, a, b)
-                    
-                    if is_plausible_english(decrypted_text):
-                        print(f"Plausible key found: a={a}, b={b}")
-                        solution_snippet = decrypted_text[:100]
-                        print(f"Decryption: '{solution_snippet}...'\n")
-                        solutions.append((key, decrypted_text))
+    # Pętle do tworzenia par do hipotez (np. ('b', 'y') z ('e', 't'))
+    # c - litery z szyfrogramu
+    # p - litery z języka angielskiego
+    for i in range(len(top_cipher_chars)):
+        for j in range(i + 1, len(top_cipher_chars)):
+            c1 = top_cipher_chars[i]
+            c2 = top_cipher_chars[j]
 
+            for k in range(len(top_english_chars)):
+                for l in range(k + 1, len(top_english_chars)):
+                    p1 = top_english_chars[k]
+                    p2 = top_english_chars[l]
+
+                    # Hipoteza A: c1 -> p1, c2 -> p2
+                    key = solve_equations(p1, c1, p2, c2)
+                    if key:
+                        plaintext = decode(ciphertext, key[0], key[1])
+                        if is_plausible_english(plaintext):
+                            found_solutions += 1
+                            solutions.append((key[0], key[1]))
+                            print(f"Found plausible key: a={key[0]}, b={key[1]}")
+                            print(f"Decoded text snippet: {plaintext[:100]}...\n")
+
+                    # Hipoteza B: c1 -> p2, c2 -> p1
+                    key = solve_equations(p2, c1, p1, c2)
+                    if key:
+                        plaintext = decode(ciphertext, key[0], key[1])
+                        if is_plausible_english(plaintext):
+                            found_solutions += 1
+                            solutions.append((key[0], key[1]))
+                            print(f"Found plausible key: a={key[0]}, b={key[1]}")
+                            print(f"Decoded text snippet: {plaintext[:100]}...\n")
     if not solutions:
         print("Attack failed. No plausible keys were found.")
     
     return solutions
 
 input = "whendaylightfadesandshadowscreepalongtheancientmossystonesilentghostsofmemoriesweepthroughhallsofgoldandbone"
-encoded = encode(input, 5, 3)
+encoded = encode(input, 19, 4)
+
+frequency = Counter(encoded)
+
+sorted_frequency = dict(sorted(frequency.items(), key=lambda item: item[1], reverse=True))
+
+plt.bar(sorted_frequency.keys(), sorted_frequency.values())
+for i, (letter, count) in enumerate(sorted_frequency.items()):
+    plt.text(i, count, str(count), ha='center', va='bottom')
+plt.xlabel("Letters")
+plt.ylabel("Frequency")
+plt.title("Letter Frequency in Cyphertext")
+plt.show()
 
 
 print(encoded)
 print("====================================================")
 print("Brute force decoding (Distance Score):")
 print(brute_force(encoded, get_distance_score))
-print("Brute force decoding (Chi squared Score):")
-print(brute_force(encoded, get_chi_squared_score))
 
 print("====================================================")
 c = collections.Counter(input)
 print("Most common letters in input:")
 print(c.most_common(2))
-print(n_hypotheses(encoded))
+print(frequency_decode(encoded))
 print("====================================================")
 print("Decoded text (Known a, b):")
-print(decode(encoded, 21, 3))
+print(decode(encoded, 19, 4))
