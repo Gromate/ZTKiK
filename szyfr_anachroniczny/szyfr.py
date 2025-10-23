@@ -143,15 +143,17 @@ def decode_from_equations(ciphertext: str, c_char1: str, p_char1: str, c_char2: 
         # nieodwracalny delta -> brak rozwiązania
         return None
 
-    a = ( (c2 - c1) % ALPHABET_SIZE ) * inv_delta_p % ALPHABET_SIZE
+    a: int = ( (c2 - c1) % ALPHABET_SIZE ) * inv_delta_p % ALPHABET_SIZE
 
     # sprawdź że a jest dopuszczalne (należy do listy A)
     if a not in A:
         return None
 
-    b = (c1 - a * p1) % ALPHABET_SIZE
+    b: int = (c1 - a * p1) % ALPHABET_SIZE
 
-    decoded = decode(ciphertext, a, b)
+
+    if a is not None and b is not None:
+        decoded = decode(ciphertext, a, b)
     return (a, b, decoded)
 
 
@@ -184,33 +186,21 @@ def n_hypotheses(ciphertext: str, num_common_letters: int = 6):
             c1_char, c2_char = c_pair
             p1_char, p2_char = p_pair
             
-            c1, c2 = ord(c1_char) - ord('a'), ord(c2_char) - ord('a')
-            p1, p2 = ord(p1_char) - ord('a'), ord(p2_char) - ord('a')
-
             # Test both mappings: (c1->p1, c2->p2) and (c1->p2, c2->p1)
-            for p_val1, p_val2 in [(p1, p2), (p2, p1)]:
-                delta_p = (p_val2 - p_val1) % ALPHABET_SIZE
-                delta_p_inv = modInverse(delta_p, ALPHABET_SIZE)
-
-                if delta_p_inv is not None:
-                    delta_c = (c2 - c1) % ALPHABET_SIZE
+            for p_val1, p_val2 in [(c1_char, c2_char), (p2_char, p1_char)]:
+                result_from_equation = decode_from_equations(ciphertext, c1_char, p1_char, c2_char, p2_char)
+                a, b, decoded_text = result_from_equation if result_from_equation else (None, None, None)
+                key = (a, b)
+                
+                if key not in found_keys:
+                    found_keys.add(key)
+                    decrypted_text = decode(ciphertext, a, b)
                     
-                    a = (delta_c * delta_p_inv) % ALPHABET_SIZE
-                    if a not in A:
-                        continue
-                        
-                    b = (c1 - a * p_val1) % ALPHABET_SIZE
-                    key = (a, b)
-                    
-                    if key not in found_keys:
-                        found_keys.add(key)
-                        decrypted_text = decode(ciphertext, a, b)
-                        
-                        if is_plausible_english(decrypted_text):
-                            print(f"Plausible key found: a={a}, b={b}")
-                            solution_snippet = decrypted_text[:100]
-                            print(f"Decryption: '{solution_snippet}...'\n")
-                            solutions.append((key, decrypted_text))
+                    if is_plausible_english(decrypted_text):
+                        print(f"Plausible key found: a={a}, b={b}")
+                        solution_snippet = decrypted_text[:100]
+                        print(f"Decryption: '{solution_snippet}...'\n")
+                        solutions.append((key, decrypted_text))
 
     if not solutions:
         print("Attack failed. No plausible keys were found.")
